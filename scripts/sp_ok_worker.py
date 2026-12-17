@@ -40,6 +40,112 @@ def _load_overrides(path):
     return {}
 
 
+_CARDGAME_DIFFICULTY_ROWS_1280 = (99, 172, 246, 319, 392, 465, 539, 613)
+_CARDGAME_ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII")
+
+
+def _highest_unlocked_difficulty_index(frame):
+    """Return the highest unlocked Redvine difficulty row (0-based), or None."""
+    try:
+        import cv2
+    except Exception:
+        return None
+    template_path = (
+        Path(__file__).resolve().parent
+        / "assets"
+        / "cardgame_difficulty_lock.png"
+    )
+    template = cv2.imread(str(template_path), cv2.IMREAD_GRAYSCALE)
+    if template is None:
+        return None
+    # The lock icons are on a fixed 1280x720 reference layout.  Locks score
+    # above 0.75 in practice; check marks/current selection score below 0.5.
+    small = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    locked = []
+    for index, top in enumerate(_CARDGAME_DIFFICULTY_ROWS_1280):
+        y0 = max(0, top - 12)
+        y1 = min(720, top + 50)
+        band = gray[y0:y1, 45:120]
+        if band.shape[0] < template.shape[0] or band.shape[1] < template.shape[1]:
+            locked.append(index)
+            continue
+        score = float(cv2.matchTemplate(
+            band, template, cv2.TM_CCOEFF_NORMED,
+        ).max())
+        if score >= 0.65:
+            locked.append(index)
+    if not locked:
+        return len(_CARDGAME_DIFFICULTY_ROWS_1280) - 1
+    return max(0, min(locked) - 1)
+
+
+def _select_highest_difficulty(task):
+    """Click the highest unlocked difficulty on the level-selection page."""
+    try:
+        frame = task.session.screen()
+    except Exception:
+        return False
+    try:
+        index = _highest_unlocked_difficulty_index(frame)
+    except Exception:
+        return False
+    if index is None:
+        return False
+    height, width = frame.shape[:2]
+    x = int(width * (108 / 1280.0))
+    y = int(height * ((_CARDGAME_DIFFICULTY_ROWS_1280[index] + 18) / 720.0))
+    task._log("选择最高可用难度", _CARDGAME_ROMAN[index])
+    task._campaign_click(x, y, 2)
+    return True
+
+
+def _install_cardgame_policy():
+    """Add resume + highest-difficulty handling on top of OK-SPA's runner.
+
+    The upstream runner only handles a clean level-selection page and always
+    starts the currently selected difficulty.  The added wrapper:
+
+    * cancels the "结算奖励并重置进度" prompt;
+    * clicks "继续游戏" when a previous run was left in progress;
+    * explicitly clicks the highest unlocked difficulty before starting a new
+      run.
+    """
+    from src.cardgame import runner as cg
+
+    if getattr(cg.CardGameRunner, "_mga_policy_installed", False):
+        return
+    original_body = cg.CardGameRunner._campaign_body
+
+    def patched_campaign_body(self, state):
+        ls = self._look()
+        t = cg._text(ls)
+        if "将结算奖励并重置进度" in t:
+            cancel = cg._btn(ls, "取消")
+            if not cancel:
+                raise cg._Stop("未识别取消，不重置当前红藤对局")
+            self._log("取消重置进度，继续当前对局")
+            self._campaign_click(cancel["cx"], cancel["cy"], 2)
+            return None
+        continue_button = cg._btn(ls, "继续游戏")
+        if continue_button:
+            self._log("继续未完成的红藤对局")
+            self._campaign_click(continue_button["cx"], continue_button["cy"], 4)
+            return None
+        if "开始竞秘" in t:
+            selected = _select_highest_difficulty(self)
+            state["tried"] = False
+            state["last"] = None
+            self._new_run()
+            self._log("开新局", "最高可用难度" if selected else "当前难度")
+            self._campaign_click(*cg.FIX["开始竞秘"], 6)
+            return None
+        return original_body(self, state)
+
+    cg.CardGameRunner._campaign_body = patched_campaign_body
+    cg.CardGameRunner._mga_policy_installed = True
+
+
 def _install_start_task():
     """Register the lifecycle task that clicks the login screen and waits."""
     from ok.task.exceptions import TaskDisabledException
@@ -95,9 +201,25 @@ def _install_start_task():
         def _cardgame_visible(self, timeout=0.0):
             return self._find_text(["挑战"], timeout=timeout, threshold=0.5) is not None
 
+        def _redvine_screen_ready(self):
+            """True when the game is already on a Redvine screen (fresh or saved run)."""
+            markers = [
+                "继续游戏", "关卡选择", "开始竞秘", "领取奖励",
+                "红藤尽头", "竞秘成功", "竞秘失败", "出牌", "弃牌", "挑战",
+            ]
+            box = self._find_text(markers, timeout=0.0, threshold=0.45)
+            if box is None:
+                return False
+            # "挑战" is a generic word; only treat it as the card-game page
+            # when the Redvine heading is also visible.
+            if "挑战" in str(getattr(box, "name", "")):
+                return self._find_text(["红藤秘弈"], timeout=0.0, threshold=0.45) is not None
+            return True
+
         def _enter_redvine(self):
             # A resumed game may already be on the opponent page.
-            if self._cardgame_visible():
+            if self._cardgame_visible() or self._redvine_screen_ready():
+                self.log_info("检测到红藤界面，直接交给红藤任务继续。", notify=False)
                 return
             self.log_info("开始自动进入红藤秘弈。", notify=False)
             world = self._find_text(["功能轮盘"], timeout=240, threshold=0.35)
@@ -254,6 +376,8 @@ def main() -> int:
 
         if target_key == "SpStartTask":
             _install_start_task()
+        elif target_key == "AutoCardGameTask":
+            _install_cardgame_policy()
 
         settings = dict(config)
         settings.pop("gui", None)
