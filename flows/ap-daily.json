@@ -1,0 +1,15 @@
+{
+  "name": "蓝色星原每日流程",
+  "steps": [
+    {"task": "ap.start", "on_error": "stop"},
+    {"task": "ap.stamina"},
+    {"task": "ap.seeds"},
+    {"task": "ap.harvest"},
+    {"task": "ap.orders"},
+    {"task": "ap.rewards"},
+    {"task": "ap.production_loop"}
+  ],
+  "finally": [
+    {"task": "ap.close"}
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "schema_version": 2,
+  "name": "异环每日流程",
+  "description": "",
+  "steps": [
+    {
+      "id": "step_1_efd56d",
+      "tool": "ok-nte",
+      "task": "nte.start",
+      "enabled": true,
+      "on_error": "stop",
+      "retry": 0,
+      "timeout_sec": 420,
+      "config_overrides": {}
+    },
+    {
+      "id": "step_2_f15aec",
+      "tool": "ok-nte",
+      "task": "AnomalyTask",
+      "enabled": true,
+      "on_error": "continue",
+      "retry": 0,
+      "timeout_sec": 3600,
+      "config_overrides": {
+        "任务类型": "经验与甲硬币",
+        "具体奖励目标": "甲硬币",
+        "领取奖励次数": 0
+      }
+    },
+    {
+      "id": "step_3_a40dbc",
+      "tool": "ok-nte",
+      "task": "nte.coffee_income_only",
+      "enabled": true,
+      "on_error": "continue",
+      "retry": 0,
+      "timeout_sec": 300,
+      "config_overrides": {}
+    },
+    {
+      "id": "step_4_0a7681",
+      "tool": "ok-nte",
+      "task": "ElymsDailyGiftTask",
+      "enabled": true,
+      "on_error": "continue",
+      "retry": 0,
+      "timeout_sec": 600,
+      "config_overrides": {}
+    },
+    {
+      "id": "step_5_f6b991",
+      "tool": "ok-nte",
+      "task": "nte.activity_only",
+      "enabled": true,
+      "on_error": "continue",
+      "retry": 0,
+      "timeout_sec": 300,
+      "config_overrides": {}
+    },
+    {
+      "id": "step_6_f666d3",
+      "tool": "ok-nte",
+      "task": "nte.battle_pass_only",
+      "enabled": true,
+      "on_error": "continue",
+      "retry": 0,
+      "timeout_sec": 300,
+      "config_overrides": {}
+    },
+    {
+      "id": "step_7_61e041",
+      "tool": "ok-nte",
+      "task": "FurnitureTask",
+      "enabled": true,
+      "on_error": "continue",
+      "retry": 0,
+      "timeout_sec": 900,
+      "config_overrides": {
+        "挑战玛门": true
+      }
+    },
+    {
+      "id": "step_8_1606f2",
+      "tool": "ok-nte",
+      "task": "FountainTask",
+      "enabled": false,
+      "on_error": "continue",
+      "retry": 0,
+      "timeout_sec": 1400,
+      "config_overrides": {
+        "签到模式": "签到"
+      }
+    }
+  ],
+  "finally": [
+    {
+      "id": "finally_1_eb3a0e",
+      "tool": "ok-nte",
+      "task": "nte.close",
+      "enabled": true,
+      "on_error": "continue",
+      "retry": 0,
+      "timeout_sec": 60,
+      "config_overrides": {}
+    }
+  ]
+}

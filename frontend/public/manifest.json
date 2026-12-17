@@ -1,0 +1,9 @@
+{
+  "name": "多游戏自动化控制台",
+  "short_name": "游戏自动化",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "description": "异环、蓝色星原多游戏自动化 Flow 编排与桌面分身控制台"
+}
