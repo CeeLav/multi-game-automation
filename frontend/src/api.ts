@@ -15,6 +15,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
   })
+  if (res.status === 401) window.location.replace('/login')
   if (!res.ok) {
     let msg = `请求失败 (${res.status})`
     try {

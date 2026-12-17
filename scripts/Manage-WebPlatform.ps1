@@ -25,10 +25,10 @@ function Stop-Platform {
 
 function Ensure-Firewall {
     $existing = Get-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue
-    if ($existing) { Remove-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue }
+    if ($existing) { return }
     New-NetFirewallRule -DisplayName $fwName `
         -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port `
-        -RemoteAddress @('127.0.0.1', '100.64.0.0/10', '192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12') `
+        -RemoteAddress LocalSubnet `
         -Profile Any | Out-Null
 }
 
@@ -66,9 +66,9 @@ function Register-And-Start {
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline) {
         try {
-            $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/v1/health" -TimeoutSec 2
+            $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$port/healthz" -TimeoutSec 2
             if ($resp.ok) {
-                Write-Output "SERVER_ONLINE port=$port active_run=$($resp.active_run_id) twin=$($resp.twin.state):$($resp.twin.session_id)"
+                Write-Output "SERVER_ONLINE port=$port"
                 return
             }
         } catch {}
@@ -82,7 +82,7 @@ switch ($Action) {
     'Start' { Stop-Platform; Register-And-Start }
     'Restart' { Stop-Platform; Register-And-Start }
     'Status' {
-        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/v1/health" -TimeoutSec 3
+        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$port/healthz" -TimeoutSec 3
         $resp | ConvertTo-Json -Depth 4
     }
 }

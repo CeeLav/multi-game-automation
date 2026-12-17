@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { Activity, Monitor, Package, Square, Workflow } from 'lucide-react'
+import { Activity, LogOut, Monitor, Package, Square, Workflow } from 'lucide-react'
 import { api, wsUrl } from './api'
 import { DashboardPage } from './pages/DashboardPage'
 import { FlowsPage } from './pages/FlowsPage'
@@ -221,15 +221,28 @@ export default function App() {
             </h1>
           </div>
 
-          {activeRunId && (
-            <button
-              onClick={() => api.stopRun().then((r) => showToast(r.message))}
-              className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white shadow"
-            >
-              <Square className="h-3 w-3 fill-current" />
-              停止任务
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {activeRunId && (
+              <button
+                onClick={() => api.stopRun().then((r) => showToast(r.message))}
+                className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white shadow"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                停止任务
+              </button>
+            )}
+            <form action="/logout" method="post">
+              <button
+                type="submit"
+                aria-label="退出登录"
+                title="退出登录"
+                className="flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+              >
+                <LogOut className="h-4 w-4" />
+                <span className="hidden sm:inline">退出登录</span>
+              </button>
+            </form>
+          </div>
         </header>
 
         {/* Page Content */}

@@ -1,4 +1,4 @@
-"""Main FastAPI application for Multi-Game Automation Platform (port 18765, passwordless on private LAN/Tailscale)."""
+"""Main FastAPI application for Multi-Game Automation Platform."""
 
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ from uuid import uuid4
 import httpx
 import websockets
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.core.events import event_bus
 from app.core.paths import AGENT_PORT, FLOW_RUNS_DIR, FRONTEND_DIST_DIR, SERVER_PORT, ensure_dirs
 from app.core.storage import storage
+from app.core.web_auth import WebAuthMiddleware
 from app.services.catalog_service import catalog_service
 from app.services.flow_service import flow_service
 from app.services.run_service import run_service
@@ -38,13 +38,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="多游戏自动化编排与分身控制台", version="1.0.0", lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(WebAuthMiddleware)
 
 
 # -------------------- Health & Settings --------------------
@@ -379,9 +373,12 @@ async def ws_twin_stream(ws: WebSocket, quality: str = "balanced"):
 
             t1 = asyncio.create_task(client_to_agent())
             t2 = asyncio.create_task(agent_to_client())
-            done, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
+            try:
+                await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for task in (t1, t2):
+                    task.cancel()
+                await asyncio.gather(t1, t2, return_exceptions=True)
     except Exception:
         try:
             await ws.close(code=1011)
