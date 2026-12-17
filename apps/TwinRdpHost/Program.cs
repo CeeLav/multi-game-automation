@@ -108,9 +108,25 @@ namespace TwinRdpHost
             if (threadError != null)
             {
                 WriteState(stateFile, "error", null, threadError.Message);
+                WriteDiagnostic(stateFile, "thread error: " + threadError);
                 Console.Error.WriteLine(threadError.ToString());
             }
             return exitCode;
+        }
+
+        internal static void WriteDiagnostic(string path, string message)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path)) return;
+                string logPath = path + ".log";
+                Directory.CreateDirectory(Path.GetDirectoryName(logPath));
+                File.AppendAllText(
+                    logPath,
+                    DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff") + " " + message + Environment.NewLine,
+                    new UTF8Encoding(false));
+            }
+            catch { }
         }
 
         internal static void WriteState(string path, string state, uint? sessionId, string message)
@@ -171,16 +187,38 @@ namespace TwinRdpHost
         {
             try
             {
+                Program.WriteDiagnostic(stateFile, "OnShown start");
                 WindowsChildSession.RequireEnabled();
+                Program.WriteDiagnostic(stateFile, "child sessions enabled");
                 Program.WriteState(stateFile, "connecting", WindowsChildSession.Read(), "正在私有桌面连接本机子会话...");
+                Program.WriteDiagnostic(stateFile, "creating RemoteDesktopView");
+                RemoteDesktopView.Trace = message => Program.WriteDiagnostic(stateFile, "RDP: " + message);
                 view = new RemoteDesktopView(OnDisconnected);
+                Program.WriteDiagnostic(stateFile, "adding RemoteDesktopView to form");
                 Controls.Add(view);
+                Program.WriteDiagnostic(stateFile, "calling Connect");
                 view.Connect();
+                Program.WriteDiagnostic(stateFile, "Connect returned");
                 timer.Start();
             }
             catch (Exception ex)
             {
-                Program.WriteState(stateFile, "error", WindowsChildSession.Read(), ex.Message);
+                Program.WriteDiagnostic(stateFile, "OnShown error: " + ex);
+                string message = ex.Message;
+                if (ex is OutOfMemoryException)
+                {
+                    bool hasCredential = false;
+                    try
+                    {
+                        using (SavedCredential saved = WindowsCredentialStore.Read())
+                            hasCredential = saved != null;
+                    }
+                    catch { }
+                    message = hasCredential
+                        ? "连接子会话失败：请确认已保存正确的 Windows 登录密码（不是 PIN），或先用「分身管理」手动连接一次。"
+                        : "连接子会话失败：未保存自动登录凭据。请在 Web 控制台「工具」页保存 Windows 登录凭据，或先用「分身管理」完成登录。";
+                }
+                Program.WriteState(stateFile, "error", WindowsChildSession.Read(), message);
                 Close();
             }
         }

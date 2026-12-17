@@ -36,3 +36,30 @@ python -B scripts/run_flow.py --task ap.orders
 每日奖励沿用 OK-AP 的「每日收菜」，包括领取邮件附件、商城每日惊喜盒子、日常和周常活跃度奖励、大月卡任务及奖励。已读邮件的清理沿用 OK-AP 的任务配置。
 
 日志和汇总保存在 `.tools/flow-runs`。原生任务正常返回时记录完成，单项日志保留游戏操作明细。
+
+## 白银之城每日 Flow
+
+[白银之城流程](sp-daily.json) 基于 OK-SPA（[yiboTvT/ok-spa](https://github.com/yiboTvT/ok-spa)）执行：先恢复/快速启动游戏并处理登录画面，再运行一键日常（含城市地产与免费奖励）、咖啡工坊、红藤卡牌，最后关闭游戏。默认会实际领取奖励；如只想预览，请在平台节点配置中把 `Read Only (No Claim)` 改回 `true`。
+
+可在网页控制台「工具」页一键下载/升级 OK-SPA（源码模式，依赖安装在 `.tools/OK-SPA/venv`），然后在「编排」页运行该 Flow。需要 Windows x64、Python 3.12、简体中文 16:9 客户端；建议在分身的管理员终端执行。游戏路径可在「工具」页的「白银之城游戏路径」填写 Shipping.exe 或游戏根目录，留空时由 OK-SPA 自动查找。
+
+任务目录会随 OK-SPA 升级自动扫描其一次性任务；上游的常驻触发任务（自动登录、自动战斗、化解、闪避、跳过剧情、收集线索等）暂不暴露为独立 Flow 节点。`sp.start` 节点已负责恢复/快速启动游戏并点击登录画面。
+
+命令行方式：
+
+```powershell
+python -B scripts/run_flow.py --flow flows/sp-daily.json --plan
+python -B scripts/run_flow.py --flow flows/sp-daily.json
+python -B scripts/run_flow.py --task sp.coffee
+```
+
+`--sp-exe <路径>` 可指定白银之城客户端。快速启动由 OK-SPA 自带的启动握手助手完成，其进程会在游戏运行期间保持；任务节点结束后游戏不会自动关闭，除非执行收尾的 `sp.close`。
+
+## 白银之城·红藤卡牌专用 Flow
+
+[红藤卡牌流程](sp-cardgame.json) 的步骤为：`sp.start` 启动并登录游戏、自动从主界面进入红藤秘弈，`AutoCardGameTask` 运行红藤卡牌推关，`sp.close` 关闭游戏。它不执行日常、咖啡工坊等其它任务。`sp.start` 节点通过 `Enter Redvine` 配置自动完成「城中动向 → 万能事务 → 红藤秘弈 → 快速移动 → 与牌桌交互」，无需先手动打开红藤玩法。默认不领取奖励（`Claim Rewards=false`）；如需领奖，请在「编排」页打开该节点的配置并勾选 `Claim Rewards`，每次领奖会消耗 5 行程。
+
+```powershell
+python -B scripts/run_flow.py --flow flows/sp-cardgame.json --plan
+python -B scripts/run_flow.py --flow flows/sp-cardgame.json
+```

@@ -19,10 +19,12 @@ def build_fields_schema(
     default_config: dict[str, Any] | None,
     config_type: dict[str, Any] | None,
     config_description: dict[str, Any] | None,
+    labels: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     default_config = default_config or {}
     config_type = config_type or {}
     config_description = config_description or {}
+    labels = labels or {}
 
     fields: list[dict[str, Any]] = []
     for key, raw_default in default_config.items():
@@ -63,7 +65,7 @@ def build_fields_schema(
 
         field: dict[str, Any] = {
             "key": skey,
-            "label": skey,
+            "label": str(labels.get(skey, skey)),
             "field_type": field_type,
             "default": safe_json(raw_default),
             "description": desc,

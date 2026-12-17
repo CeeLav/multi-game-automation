@@ -158,6 +158,7 @@ export interface PlatformSettings {
   proxy_mode: 'system' | 'custom' | 'direct'
   proxy_url: string
   ap_exe_path: string
+  sp_game_path: string
   dingtalk_webhook: string
   default_stream_quality: 'eco' | 'balanced' | 'hd'
   auto_start_twin_on_run: boolean

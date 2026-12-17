@@ -33,15 +33,24 @@ from app.core.paths import (
     OK_NTE_CUSTOM_TASKS_DIR,
     OK_NTE_DIR,
     OK_NTE_PYTHON,
-    OK_NTE_VENV_DIR,
     OK_NTE_VERSION_FILE,
     OK_NTE_WORKING_DIR,
+    OK_SPA_CONFIGS_DIR,
+    OK_SPA_DIR,
+    OK_SPA_PYTHON,
+    OK_SPA_VERSION_FILE,
+    OK_SPA_WORKING_DIR,
     SCRIPTS_DIR,
     TOOL_REGISTRY_FILE,
     ensure_dirs,
 )
 from app.core.storage import storage, utc_now_iso
-from app.services.catalog_service import _read_ap_version, _read_nte_version, catalog_service
+from app.services.catalog_service import (
+    _read_ap_version,
+    _read_nte_version,
+    _read_sp_version,
+    catalog_service,
+)
 from app.services.run_service import run_service
 
 PIP_MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple"
@@ -69,6 +78,18 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
         "cnb_git": "https://cnb.cool/alicejump/ok-ap-update.git",
         "global_git": "https://github.com/AliceJump/ok-ap-update.git",
         "preserved_dirs": ("configs",),
+        "pip_args": ["--no-deps"],
+    },
+    "ok-spa": {
+        "name": "白银之城 (OK-SPA)",
+        "repo": "yiboTvT/ok-spa",
+        "install_dir": OK_SPA_DIR,
+        "working_dir": OK_SPA_WORKING_DIR,
+        "configs_dir": OK_SPA_CONFIGS_DIR,
+        "python_exe": OK_SPA_PYTHON,
+        "cnb_git": None,
+        "global_git": "https://github.com/yiboTvT/ok-spa.git",
+        "preserved_dirs": ("configs", "reports", "ok_tasks"),
         "pip_args": ["--no-deps"],
     },
 }
@@ -104,7 +125,10 @@ def _resolve_proxy() -> str | None:
                     return srv
     except Exception:
         pass
-    return (settings.get("proxy_url") or "").strip() or None
+    # "system" means follow the Windows proxy only.  Falling back to the
+    # default custom proxy URL here would break every download on machines
+    # without a local proxy (the UI default is 127.0.0.1:7890).
+    return None
 
 
 def _http_client(timeout: float = 20.0) -> httpx.Client:
@@ -171,7 +195,11 @@ def _latest_git_tag(git_url: str, use_proxy: bool = False) -> str | None:
         parts = line.split("\t")
         if len(parts) == 2 and not parts[1].endswith("^{}"):
             tag = parts[1].replace("refs/tags/", "").strip()
-            if tag and re.match(r"^v?\d+\.\d+", tag):
+            if (
+                tag
+                and re.match(r"^v?\d+\.\d+", tag)
+                and not re.search(r"(?i)alpha|beta|rc|pre|dev|nightly", tag)
+            ):
                 return tag
     return None
 
@@ -180,12 +208,16 @@ def _tool_is_busy(tool_id: str) -> bool:
     if run_service.active_run_id:
         return True
     py_parent = str(TOOL_SPECS[tool_id]["python_exe"].parent).lower()
-    for p in psutil.process_iter(["name", "exe"]):
+    for p in psutil.process_iter(["name", "exe", "cmdline"]):
         nm = (p.info.get("name") or "").lower()
         exe = (p.info.get("exe") or "").lower()
         if tool_id == "ok-nte" and nm == "ok-nte.exe":
             return True
         if py_parent and py_parent in exe:
+            if tool_id == "ok-spa":
+                cmdline = [str(part) for part in (p.info.get("cmdline") or [])]
+                if any("sp_quick_launch.py" in part for part in cmdline):
+                    continue
             return True
     return False
 
@@ -202,7 +234,12 @@ class ToolUpdaterService:
         py_exe: Path = spec["python_exe"]
         work_dir: Path = spec["working_dir"]
         installed = py_exe.is_file() and (work_dir / "main.py").is_file()
-        ver = _read_nte_version() if tool_id == "ok-nte" else _read_ap_version()
+        if tool_id == "ok-nte":
+            ver = _read_nte_version()
+        elif tool_id == "ok-ap":
+            ver = _read_ap_version()
+        else:
+            ver = _read_sp_version()
         latest = reg.get("latest_version")
         return {
             "id": tool_id,
@@ -222,7 +259,7 @@ class ToolUpdaterService:
         }
 
     def list_tools(self) -> list[dict[str, Any]]:
-        return [self._local_info("ok-nte"), self._local_info("ok-ap")]
+        return [self._local_info("ok-nte"), self._local_info("ok-ap"), self._local_info("ok-spa")]
 
     def check_update(self, tool_id: str) -> dict[str, Any]:
         if tool_id not in TOOL_SPECS:
@@ -230,8 +267,8 @@ class ToolUpdaterService:
         spec = TOOL_SPECS[tool_id]
 
         # 1. Primary: fast CNB Git tag lookup (matches PyAppify update channel)
-        git_ver = _latest_git_tag(spec["cnb_git"], use_proxy=False)
-        if not git_ver:
+        git_ver = _latest_git_tag(spec["cnb_git"], use_proxy=False) if spec.get("cnb_git") else None
+        if not git_ver and spec.get("global_git"):
             git_ver = _latest_git_tag(spec["global_git"], use_proxy=True)
 
         # 2. Supplementary: fetch release notes & URL from GitHub Releases (best effort)
@@ -256,7 +293,8 @@ class ToolUpdaterService:
             raise RuntimeError("检查更新失败：无法连接 CNB 镜像与 GitHub，请检查网络或代理设置。")
         latest_ver = max(candidates, key=_ver_tuple)
         if not release_notes:
-            release_notes = f"通过 CNB Git 更新源 ({spec['cnb_git']}) 检测到最新版本 {latest_ver}。"
+            source = spec.get("cnb_git") or spec.get("global_git")
+            release_notes = f"通过 Git 更新源 ({source}) 检测到最新版本 {latest_ver}。"
 
         reg = _read_registry()
         entry = reg.get(tool_id) or {}
@@ -313,11 +351,12 @@ class ToolUpdaterService:
         py_exe: Path = spec["python_exe"]
         if py_exe.is_file():
             return py_exe
-        if tool_id == "ok-nte":
-            self._emit_progress(job, "env", 15.0, "正在创建 OK-NTE 独立 Python 虚拟环境...")
-            OK_NTE_DIR.mkdir(parents=True, exist_ok=True)
+        if tool_id in ("ok-nte", "ok-spa"):
+            self._emit_progress(job, "env", 15.0, "正在创建独立 Python 虚拟环境...")
+            py_exe.parents[1].parent.mkdir(parents=True, exist_ok=True)
+            venv_dir = py_exe.parents[1]
             proc = subprocess.run(
-                [sys.executable, "-m", "venv", str(OK_NTE_VENV_DIR)],
+                [sys.executable, "-m", "venv", str(venv_dir)],
                 capture_output=True,
                 text=True,
                 timeout=120,
@@ -357,7 +396,9 @@ class ToolUpdaterService:
 
         cloned = False
         last_err = ""
-        for git_url in (spec["cnb_git"], spec["global_git"]):
+        for git_url in (spec.get("cnb_git"), spec.get("global_git")):
+            if not git_url:
+                continue
             self._emit_progress(job, "downloading", 40.0, f"正在通过 Git 拉取 {target_ver} ({git_url})...")
             env = os.environ.copy()
             if "github.com" in git_url:
@@ -435,7 +476,7 @@ class ToolUpdaterService:
                     text=True,
                     encoding="utf-8",
                     errors="replace",
-                    timeout=300,
+                    timeout=600,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 if proc.returncode != 0:
@@ -452,6 +493,15 @@ class ToolUpdaterService:
                     "updated_at": utc_now_iso(),
                 }
                 OK_NTE_VERSION_FILE.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            elif tool_id == "ok-spa":
+                meta = {
+                    "name": "ok-spa",
+                    "mode": "git-source",
+                    "current_version": target_ver,
+                    "git_url": spec["global_git"],
+                    "updated_at": utc_now_iso(),
+                }
+                OK_SPA_VERSION_FILE.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
             elif tool_id == "ok-ap":
                 aj = OK_AP_APP_DIR / "app.json"
                 if aj.is_file():

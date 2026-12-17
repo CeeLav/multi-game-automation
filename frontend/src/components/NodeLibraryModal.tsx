@@ -67,7 +67,7 @@ export const NodeLibraryModal: React.FC<Props> = ({ open, targetPhase, catalog, 
               添加节点到{targetPhase === 'finally' ? '收尾阶段 (Finally)' : '主流程 (Steps)'}
             </h3>
             <p className="text-xs text-slate-400">
-              包含 OK-NTE、OK-AP 全部反射功能节点及系统控制节点
+              包含 OK-NTE、OK-AP、OK-SPA 全部反射功能节点及系统控制节点
             </p>
           </div>
           <button
@@ -138,6 +138,8 @@ export const NodeLibraryModal: React.FC<Props> = ({ open, targetPhase, catalog, 
                         ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
                         : node.tool_id === 'ok-ap'
                           ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
+                          : node.tool_id === 'ok-spa'
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                           : 'bg-slate-700/60 text-slate-300 border-slate-600'
                     return (
                       <button
@@ -149,7 +151,13 @@ export const NodeLibraryModal: React.FC<Props> = ({ open, targetPhase, catalog, 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badgeColor}`}>
-                              {node.tool_id === 'ok-nte' ? '异环' : node.tool_id === 'ok-ap' ? '蓝原' : '通用'}
+                              {node.tool_id === 'ok-nte'
+                                ? '异环'
+                                : node.tool_id === 'ok-ap'
+                                  ? '蓝原'
+                                  : node.tool_id === 'ok-spa'
+                                    ? '白银'
+                                    : '通用'}
                             </span>
                             <span className="truncate text-sm font-medium text-slate-100">{node.title}</span>
                           </div>

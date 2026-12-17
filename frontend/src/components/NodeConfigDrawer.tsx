@@ -92,6 +92,8 @@ export const NodeConfigDrawer: React.FC<Props> = ({
                     ? 'bg-indigo-500/20 text-indigo-300'
                     : step.tool === 'ok-ap'
                       ? 'bg-sky-500/20 text-sky-300'
+                      : step.tool === 'ok-spa'
+                        ? 'bg-amber-500/20 text-amber-300'
                       : 'bg-slate-700 text-slate-300'
                 }`}
               >

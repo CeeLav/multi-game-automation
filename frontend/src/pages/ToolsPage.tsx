@@ -280,6 +280,18 @@ export const ToolsPage: React.FC<Props> = ({ tools, toolProgress, twin, onRefres
             </div>
 
             <div className="space-y-1 sm:col-span-2">
+              <label className="text-xs text-slate-400">
+                白银之城游戏路径 (SilverPalaceClient-Win64-Shipping.exe 或游戏根目录，留空自动查找)
+              </label>
+              <input
+                value={settings.sp_game_path}
+                onChange={(e) => setSettings({ ...settings, sp_game_path: e.target.value })}
+                placeholder="例如 D:\Games\Silver Palace\SilverPalace\Binaries\Win64\SilverPalaceClient-Win64-Shipping.exe"
+                className="w-full rounded-xl border border-slate-700 bg-surface-950 px-3 py-2 font-mono text-xs text-white"
+              />
+            </div>
+
+            <div className="space-y-1 sm:col-span-2">
               <label className="text-xs text-slate-400">钉钉群机器人 Webhook（可选，Flow 完成自动推送）</label>
               <input
                 value={settings.dingtalk_webhook}

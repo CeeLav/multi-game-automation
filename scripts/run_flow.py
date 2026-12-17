@@ -8,9 +8,10 @@ from pathlib import Path
 
 from ap_flow_adapter import AP_TASKS, DEFAULT_GAME, ApExecutor
 from nte_flow_adapter import TASKS as NTE_TASKS, NteExecutor, install_task_cards, run_lock
+from sp_flow_adapter import SP_TASKS, SpaExecutor
 
 
-TASKS = {**NTE_TASKS, **AP_TASKS}
+TASKS = {**NTE_TASKS, **AP_TASKS, **SP_TASKS}
 
 
 DEFAULT_FLOW = Path(__file__).resolve().parents[1] / "flows" / "nte-daily.json"
@@ -28,7 +29,7 @@ def load_flow(path):
     document = json.loads(path.read_text(encoding="utf-8-sig"))
     if (
         not isinstance(document, dict)
-        or set(document) - {"name", "steps", "finally"}
+        or set(document) - {"schema_version", "name", "description", "steps", "finally"}
         or not isinstance(document.get("name"), str)
         or not document["name"].strip()
     ):
@@ -105,6 +106,7 @@ def main():
     mode.add_argument("--install", action="store_true", help="将任务卡部署到项目自带的 OK-NTE")
     parser.add_argument("--plan", action="store_true", help="显示计划")
     parser.add_argument("--ap-exe", type=Path, default=DEFAULT_GAME, help="指定蓝色星原客户端路径")
+    parser.add_argument("--sp-exe", type=Path, default=None, help="指定白银之城 Shipping.exe 或游戏根目录")
     args = parser.parse_args()
 
     if args.list_tasks:
@@ -132,13 +134,30 @@ def main():
     enabled = {step.task for step in steps + cleanup if step.enabled}
     nte_tasks = enabled.intersection(NTE_TASKS)
     ap_tasks = enabled.intersection(AP_TASKS)
+    sp_tasks = enabled.intersection(SP_TASKS)
     with run_lock():
-        nte = NteExecutor(any(NTE_TASKS[task].card for task in nte_tasks)) if nte_tasks or not ap_tasks else None
-        ap = ApExecutor(args.ap_exe, nte.directory if nte else None,
-                        close_existing=ap_tasks == {"ap.close"}) if ap_tasks else None
-        summary = (nte or ap).directory / "flow.json"
+        nte = (
+            NteExecutor(any(NTE_TASKS[task].card for task in nte_tasks))
+            if nte_tasks or not (ap_tasks or sp_tasks)
+            else None
+        )
+        base_dir = nte.directory if nte else None
+        ap = (
+            ApExecutor(args.ap_exe, base_dir, close_existing=ap_tasks == {"ap.close"})
+            if ap_tasks
+            else None
+        )
+        base_dir = ap.directory if ap else base_dir
+        sp = (
+            SpaExecutor(args.sp_exe, base_dir, close_existing=sp_tasks == {"sp.close"})
+            if sp_tasks
+            else None
+        )
+        summary = (nte or ap or sp).directory / "flow.json"
 
         def dispatch(task):
+            if task in SP_TASKS:
+                return sp.run(task)
             executor = ap if task in AP_TASKS else nte
             return executor.run(task)
 

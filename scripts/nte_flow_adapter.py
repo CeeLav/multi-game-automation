@@ -24,6 +24,7 @@ class TaskSpec:
     card: str = ""
     timeout: int | None = 900
     may_start_game: bool = False
+    config_overrides: dict | None = None
 
 
 TASKS = {

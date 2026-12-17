@@ -29,6 +29,11 @@ OK_AP_PYTHON = OK_AP_APP_DIR / "python" / "python.exe"
 OK_AP_WORKING = OK_AP_APP_DIR / "working"
 AP_WORKER = SCRIPTS_DIR / "ap_ok_worker.py"
 
+OK_SPA_PYTHON = PROJECT_ROOT / ".tools" / "OK-SPA" / "venv" / "Scripts" / "python.exe"
+OK_SPA_WORKING = PROJECT_ROOT / ".tools" / "OK-SPA" / "working"
+SP_WORKER = SCRIPTS_DIR / "sp_ok_worker.py"
+SP_LAUNCHER = SCRIPTS_DIR / "sp_quick_launch.py"
+
 STATUSES = {"completed", "skipped", "failed", "unconfirmed", "cancelled"}
 INCOMPLETE = {"failed", "unconfirmed", "cancelled"}
 
@@ -348,6 +353,7 @@ class ApSessionRuntime:
             deadline = time.monotonic() + timeout if timeout else None
             timed_out = False
             cancelled = False
+            result_seen_at = None
             while proc.poll() is None:
                 if check_stop(stop_flag):
                     cancelled = True
@@ -367,6 +373,19 @@ class ApSessionRuntime:
                         proc.kill()
                         proc.wait()
                     break
+                if result_path.is_file():
+                    if result_seen_at is None:
+                        result_seen_at = time.monotonic()
+                    elif time.monotonic() - result_seen_at >= 10:
+                        # The task already wrote its final result.  Some
+                        # OCR/runtime helper threads can keep a Python worker
+                        # alive during interpreter shutdown; do not let that
+                        # turn a finished task into a timeout.
+                        proc.kill()
+                        proc.wait()
+                        break
+                else:
+                    result_seen_at = None
                 time.sleep(0.3)
             code = proc.returncode
 
@@ -382,6 +401,179 @@ class ApSessionRuntime:
         return (st if st in STATUSES else "failed"), dt
 
 
+class SpSessionRuntime:
+    """Run OK-SPA task units in the current child session."""
+
+    def __init__(self, session_id: int, settings: dict[str, Any]) -> None:
+        self.session = session_id
+        self.settings = settings
+        self.launch_helper = None
+
+    @staticmethod
+    def _worker_running() -> bool:
+        import psutil
+
+        for proc in psutil.process_iter(["exe", "cmdline"]):
+            image = proc.info.get("exe")
+            if not image or Path(image).parent != OK_SPA_PYTHON.parent:
+                continue
+            cmdline = [str(part) for part in (proc.info.get("cmdline") or [])]
+            if any("sp_quick_launch.py" in part for part in cmdline):
+                continue
+            return True
+        return False
+
+    def find_game(self):
+        from sp_session import find_game_process
+
+        return find_game_process(self.session)
+
+    def launch_game(self, prefix: Path, stop_flag: Path, timeout: int | None) -> tuple[str, str]:
+        from sp_session import find_game_process, game_windows, start_quick_launch_helper
+
+        game = find_game_process(self.session)
+        if game is not None:
+            return "running", ""
+        if not OK_SPA_PYTHON.is_file() or not (OK_SPA_WORKING / "main.py").is_file():
+            return "failed", f"找不到源码版 OK-SPA：{OK_SPA_WORKING}"
+        log_path = prefix.with_suffix(".launch.log")
+        self.launch_helper = start_quick_launch_helper(
+            SP_LAUNCHER,
+            OK_SPA_WORKING,
+            str(self.settings.get("sp_game_path") or "").strip(),
+            log_path,
+            str(OK_SPA_PYTHON),
+        )
+        deadline = time.monotonic() + (min(timeout, 180) if timeout else 180)
+        while time.monotonic() < deadline:
+            if check_stop(stop_flag):
+                return "cancelled", "已请求停止。"
+            helper = self.launch_helper
+            if helper.poll() is not None:
+                game = find_game_process(self.session)
+                if game is not None and game_windows(game.pid):
+                    return "fresh", ""
+                return "failed", f"Silver Palace 快速启动失败，详见 {log_path.name}。"
+            game = find_game_process(self.session)
+            if game is not None and game_windows(game.pid):
+                return "fresh", ""
+            time.sleep(1)
+        return "failed", "等待 Silver Palace 游戏窗口超时。"
+
+    def run_step(self, step: dict[str, Any], prefix: Path, stop_flag: Path) -> tuple[str, str]:
+        from sp_session import close_game
+
+        task = step["task"]
+        if task == "sp.close":
+            try:
+                game = self.find_game()
+            except RuntimeError as exc:
+                return "failed", str(exc)
+            return close_game(self.session, game)
+        if not OK_SPA_PYTHON.is_file() or not (OK_SPA_WORKING / "main.py").is_file():
+            return "failed", f"找不到源码版 OK-SPA：{OK_SPA_WORKING}"
+        if self._worker_running():
+            return "failed", "项目里的 OK-SPA 正在运行，请等待空闲后再试。"
+        fresh = False
+        if task == "sp.start":
+            state, detail = self.launch_game(prefix, stop_flag, step.get("timeout_sec"))
+            if state in ("failed", "cancelled"):
+                return state, detail
+            fresh = state == "fresh"
+        elif self.find_game() is None:
+            return "failed", "分身中的白银之城未启动，请先运行「打开白银之城」。"
+        return self._run_worker(task, step, prefix, stop_flag, fresh)
+
+    def _run_worker(
+        self,
+        task: str,
+        step: dict[str, Any],
+        prefix: Path,
+        stop_flag: Path,
+        fresh: bool = False,
+    ) -> tuple[str, str]:
+        result_path = prefix.with_suffix(".json")
+        step_stop = prefix.with_suffix(".stop")
+        log_path = prefix.with_suffix(".log")
+        override_file = prefix.with_suffix(".override.json")
+        overrides = step.get("config_overrides") or {}
+        override_file.write_text(json.dumps(overrides, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE"}
+        }
+        env.update(
+            PYTHONIOENCODING="utf-8",
+            PYTHONNOUSERSITE="1",
+            PYTHONDONTWRITEBYTECODE="1",
+            OK_DISABLE_PYAPPIFY="1",
+            SP_FRESH_LAUNCH="1" if fresh else "0",
+        )
+        game_path = str(self.settings.get("sp_game_path") or "").strip()
+        if game_path:
+            env["SILVER_PALACE_GAME_PATH"] = game_path
+        else:
+            env.pop("SILVER_PALACE_GAME_PATH", None)
+
+        command = [
+            str(OK_SPA_PYTHON),
+            "-B",
+            str(SP_WORKER),
+            task,
+            str(result_path),
+            str(step_stop),
+            "--config-override",
+            str(override_file),
+        ]
+        timeout = step.get("timeout_sec")
+        with log_path.open("wb") as log:
+            proc = subprocess.Popen(
+                command,
+                cwd=OK_SPA_WORKING,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            deadline = time.monotonic() + timeout if timeout else None
+            timed_out = False
+            cancelled = False
+            while proc.poll() is None:
+                if check_stop(stop_flag):
+                    cancelled = True
+                    step_stop.touch()
+                    try:
+                        proc.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                    break
+                if deadline and time.monotonic() > deadline:
+                    timed_out = True
+                    step_stop.touch()
+                    try:
+                        proc.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                    break
+                time.sleep(0.3)
+            code = proc.returncode
+
+        if cancelled:
+            return "cancelled", "已请求停止。"
+        if timed_out:
+            return "failed", f"OK-SPA 单项运行超过 {timeout} 秒，详见 {log_path.name}。"
+        if code or not result_path.is_file():
+            return "failed", f"OK-SPA 未返回有效结果（退出码 {code}），详见 {log_path.name}。"
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+        status = result.get("status", "failed")
+        detail = str(result.get("detail", ""))
+        return (status if status in STATUSES else "failed"), detail
+
+
 def main() -> int:
     plan_file = Path(sys.argv[1]).resolve()
     plan = json.loads(plan_file.read_text(encoding="utf-8-sig"))
@@ -394,7 +586,7 @@ def main() -> int:
     steps = plan.get("steps") or []
     cleanup = plan.get("finally") or []
     all_enabled = [s for s in (steps + cleanup) if s.get("enabled", True)]
-    needs_game_session = any(s.get("tool") in ("ok-nte", "ok-ap") for s in all_enabled)
+    needs_game_session = any(s.get("tool") in ("ok-nte", "ok-ap", "ok-spa") for s in all_enabled)
 
     session_id = 0
     if needs_game_session:
@@ -406,6 +598,7 @@ def main() -> int:
         Path(settings.get("ap_exe_path") or r"D:\AzurPromilia\AzurPromilia_Game\AzurPromilia.exe"),
         session_id,
     )
+    sp_runtime = SpSessionRuntime(session_id, settings)
 
     outcomes: list[dict[str, Any]] = []
     halted = False
@@ -475,6 +668,8 @@ def main() -> int:
                     status, detail = run_nte_step(step, prefix, stop_flag, session_id)
                 elif tool == "ok-ap":
                     status, detail = ap_runtime.run_step(step, prefix, stop_flag)
+                elif tool == "ok-spa":
+                    status, detail = sp_runtime.run_step(step, prefix, stop_flag)
                 else:
                     status, detail = "failed", f"不支持的工具类型：{tool}"
             except Exception as exc:

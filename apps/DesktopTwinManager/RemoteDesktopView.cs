@@ -6,6 +6,14 @@ namespace DesktopTwinManager
 {
     internal sealed class RemoteDesktopView : AxHost
     {
+        internal static Action<string> Trace { get; set; }
+
+        private static void Note(string message)
+        {
+            Action<string> trace = Trace;
+            if (trace != null) trace(message);
+        }
+
         private const string ClientClass = "8B918B82-7985-4C24-89DF-C33AD2BBFBCD";
         private static readonly Guid ClientEventInterface = new Guid("336D5562-EFA8-482E-8CB3-C5C0FC7A7DB6");
         private const int DisconnectedEvent = 4;
@@ -38,20 +46,26 @@ namespace DesktopTwinManager
 
         internal void Connect()
         {
+            Note("Connect start");
             // Creating the ActiveX window initializes its COM interfaces.
             if (Handle == IntPtr.Zero || client == null)
                 throw new InvalidOperationException("无法创建 Windows 远程桌面控件。");
 
             object localChild = true;
+            Note("setting ConnectToChildSession");
             ((ExtendedSettings)client).SetProperty("ConnectToChildSession", ref localChild);
+            Note("SetProperty returned");
 
             dynamic rdp = client;
+            Note("setting server/basic properties");
             rdp.Server = "localhost";
             rdp.DesktopWidth = 1920;
             rdp.DesktopHeight = 1080;
             rdp.ColorDepth = 32;
+            Note("basic properties set");
 
             dynamic settings = rdp.AdvancedSettings7;
+            Note("got AdvancedSettings7");
             settings.EnableCredSspSupport = true;
             settings.SmartSizing = true;
             settings.RedirectClipboard = false;
@@ -59,10 +73,12 @@ namespace DesktopTwinManager
             settings.RedirectPrinters = false;
             settings.RedirectPorts = false;
             settings.RedirectSmartCards = false;
+            Note("advanced settings set");
             using (SavedCredential saved = WindowsCredentialStore.Read())
             {
                 if (saved != null)
                 {
+                    Note("applying saved credentials");
                     rdp.UserName = saved.Account;
                     IntPtr password = Marshal.SecureStringToBSTR(saved.Password);
                     try
@@ -74,7 +90,9 @@ namespace DesktopTwinManager
                         Marshal.ZeroFreeBSTR(password);
                     }
                 }
+                Note("calling Connect");
                 rdp.Connect();
+                Note("Connect returned");
             }
         }
 

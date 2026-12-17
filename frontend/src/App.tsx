@@ -148,7 +148,7 @@ export default function App() {
       <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-800/80 bg-surface-900/60 p-4 md:flex">
         <div className="mb-6 px-2">
           <div className="text-base font-bold tracking-tight text-white">多游戏自动化</div>
-          <div className="mt-0.5 text-[11px] text-slate-400">异环 · 蓝色星原 · 桌面分身</div>
+          <div className="mt-0.5 text-[11px] text-slate-400">异环 · 蓝色星原 · 白银之城 · 桌面分身</div>
         </div>
         <nav className="space-y-1.5">
           {navItems.map((item) => (

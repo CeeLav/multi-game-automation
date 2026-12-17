@@ -326,6 +326,7 @@ def inspect_session_info() -> dict[str, Any]:
         "azurpromilia.exe": "蓝色星原",
         "azurpromiliajp.exe": "蓝色星原(JP)",
         "petitplanet.exe": "星布谷地",
+        "silverpalaceclient-win64-shipping.exe": "白银之城",
     }
     running_games = []
     for p in psutil.process_iter(["name", "pid"]):
@@ -350,7 +351,13 @@ def inspect_session_info() -> dict[str, Any]:
 
 
 def focus_known_game() -> dict[str, Any]:
-    targets = {"htgame.exe", "azurpromilia.exe", "azurpromiliajp.exe", "petitplanet.exe"}
+    targets = {
+        "htgame.exe",
+        "azurpromilia.exe",
+        "azurpromiliajp.exe",
+        "petitplanet.exe",
+        "silverpalaceclient-win64-shipping.exe",
+    }
     found = []
 
     def enum_cb(hwnd, _):

@@ -34,6 +34,13 @@ OK_AP_PYTHON = OK_AP_APP_DIR / "python" / "python.exe"
 OK_AP_WORKING_DIR = OK_AP_APP_DIR / "working"
 OK_AP_CONFIGS_DIR = OK_AP_WORKING_DIR / "configs"
 
+OK_SPA_DIR = TOOLS_DIR / "OK-SPA"
+OK_SPA_VENV_DIR = OK_SPA_DIR / "venv"
+OK_SPA_PYTHON = OK_SPA_VENV_DIR / "Scripts" / "python.exe"
+OK_SPA_WORKING_DIR = OK_SPA_DIR / "working"
+OK_SPA_VERSION_FILE = OK_SPA_DIR / "version.json"
+OK_SPA_CONFIGS_DIR = OK_SPA_WORKING_DIR / "configs"
+
 TWIN_HOST_DIR = TOOLS_DIR / "TwinRdpHost"
 TWIN_HOST_EXE = TWIN_HOST_DIR / "TwinRdpHost.exe"
 TWIN_STATE_DIR = PLATFORM_DIR / "twin"

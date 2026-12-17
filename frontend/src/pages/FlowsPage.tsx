@@ -292,12 +292,16 @@ export const FlowsPage: React.FC<Props> = ({
                   ? 'border-l-indigo-500'
                   : step.tool === 'ok-ap'
                     ? 'border-l-sky-500'
+                    : step.tool === 'ok-spa'
+                      ? 'border-l-amber-500'
                     : 'border-l-slate-500'
               const toolBadge =
                 step.tool === 'ok-nte'
                   ? 'bg-indigo-500/20 text-indigo-300'
                   : step.tool === 'ok-ap'
                     ? 'bg-sky-500/20 text-sky-300'
+                    : step.tool === 'ok-spa'
+                      ? 'bg-amber-500/20 text-amber-300'
                     : 'bg-slate-700 text-slate-300'
 
               return (
@@ -337,7 +341,13 @@ export const FlowsPage: React.FC<Props> = ({
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${toolBadge}`}>
-                          {step.tool === 'ok-nte' ? '异环' : step.tool === 'ok-ap' ? '蓝原' : '通用'}
+                          {step.tool === 'ok-nte'
+                            ? '异环'
+                            : step.tool === 'ok-ap'
+                              ? '蓝原'
+                              : step.tool === 'ok-spa'
+                                ? '白银'
+                                : '通用'}
                         </span>
                         <span className="text-sm font-semibold text-white">
                           {tpl?.title || (step.title !== step.task && step.title) || "当前版本不可用的任务"}

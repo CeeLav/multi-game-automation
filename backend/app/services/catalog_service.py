@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from app.adapters.introspect_ap import CATALOG_SCHEMA as AP_CATALOG_SCHEMA
+from app.adapters.introspect_sp import CATALOG_SCHEMA as SP_CATALOG_SCHEMA
 from app.adapters.schema_utils import build_fields_schema
 from app.core.paths import (
     BACKEND_DIR,
@@ -22,6 +23,9 @@ from app.core.paths import (
     OK_NTE_PYTHON,
     OK_NTE_VERSION_FILE,
     OK_NTE_WORKING_DIR,
+    OK_SPA_PYTHON,
+    OK_SPA_VERSION_FILE,
+    OK_SPA_WORKING_DIR,
     ensure_dirs,
 )
 
@@ -49,6 +53,19 @@ LEGACY_TASK_MAP: dict[str, tuple[str, str, dict[str, Any]]] = {
     "ap.production_loop": ("ok-ap", "HomeMillTask", {"先执行家园每日收菜": False, "循环执行": True}),
     "ap.rewards": ("ok-ap", "ClaimDailyTask", {}),
     "ap.close": ("ok-ap", "ap.close", {}),
+    "sp.start": ("ok-spa", "sp.start", {}),
+    "sp.daily": (
+        "ok-spa",
+        "AutoDailyTask",
+        {
+            "Read Only (No Claim)": False,
+            "Claim Daily Rewards": True,
+        },
+    ),
+    "sp.estate": ("ok-spa", "AutoEstateTask", {}),
+    "sp.coffee": ("ok-spa", "AutoCoffeeTask", {"Mode": "Daily"}),
+    "sp.cardgame": ("ok-spa", "AutoCardGameTask", {"Claim Rewards": False}),
+    "sp.close": ("ok-spa", "sp.close", {}),
 }
 
 
@@ -77,6 +94,17 @@ def _read_ap_version() -> str:
         except Exception:
             pass
     return "not-installed" if not OK_AP_PYTHON.is_file() else "unknown"
+
+
+def _read_sp_version() -> str:
+    if OK_SPA_VERSION_FILE.is_file():
+        try:
+            ver = json.loads(OK_SPA_VERSION_FILE.read_text(encoding="utf-8")).get("current_version")
+            if ver:
+                return str(ver)
+        except Exception:
+            pass
+    return "not-installed" if not (OK_SPA_PYTHON.is_file() and (OK_SPA_WORKING_DIR / "main.py").is_file()) else "unknown"
 
 
 def _builtin_nodes() -> list[dict[str, Any]]:
@@ -263,6 +291,39 @@ def _ap_extra_nodes() -> list[dict[str, Any]]:
     ]
 
 
+def _sp_extra_nodes() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "ok-spa:sp.start",
+            "tool_id": "ok-spa",
+            "task_key": "sp.start",
+            "class_name": "SpStartTask",
+            "title": "打开白银之城（登录并进入游戏）",
+            "description": "恢复或快速启动白银之城，点击登录画面并等待游戏就绪（简体中文、16:9）。登录、公告或更新界面无法识别时会超时退出。",
+            "category": "lifecycle",
+            "config_file": None,
+            "default_config": {},
+            "saved_config": {},
+            "fields": [],
+            "default_timeout_sec": 420,
+        },
+        {
+            "id": "ok-spa:sp.close",
+            "tool_id": "ok-spa",
+            "task_key": "sp.close",
+            "class_name": "sp.close",
+            "title": "关闭白银之城",
+            "description": "安全关闭当前分身会话中的白银之城客户端进程（不触碰主桌面）。",
+            "category": "lifecycle",
+            "config_file": None,
+            "default_config": {},
+            "saved_config": {},
+            "fields": [],
+            "default_timeout_sec": 60,
+        },
+    ]
+
+
 class CatalogService:
     def __init__(self) -> None:
         ensure_dirs()
@@ -276,6 +337,7 @@ class CatalogService:
         working_dir: Path,
         script: Path,
         version_fn,
+        timeout: int = 45,
     ) -> dict[str, Any]:
         cache_file = CATALOG_CACHE_DIR / f"{tool_id}.json"
         if not python_exe.is_file() or not (working_dir / "src" / "config.py").is_file():
@@ -296,7 +358,7 @@ class CatalogService:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=45,
+            timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0 or not cache_file.is_file():
@@ -324,6 +386,15 @@ class CatalogService:
                 BACKEND_DIR / "app" / "adapters" / "introspect_nte.py",
                 _read_nte_version,
             )
+        if tool_id == "ok-spa":
+            return self._run_python_introspect(
+                "ok-spa",
+                OK_SPA_PYTHON,
+                OK_SPA_WORKING_DIR,
+                BACKEND_DIR / "app" / "adapters" / "introspect_sp.py",
+                _read_sp_version,
+                timeout=120,
+            )
         return {"version": "builtin", "tasks": [], "errors": []}
 
     def _to_node_templates(self, tool_id: str, raw: dict[str, Any]) -> list[dict[str, Any]]:
@@ -332,6 +403,8 @@ class CatalogService:
             nodes.extend(_nte_extra_nodes())
         elif tool_id == "ok-ap":
             nodes.extend(_ap_extra_nodes())
+        elif tool_id == "ok-spa":
+            nodes.extend(_sp_extra_nodes())
         elif tool_id == "builtin":
             return _builtin_nodes()
 
@@ -343,6 +416,7 @@ class CatalogService:
                 default_cfg,
                 item.get("config_type"),
                 item.get("config_description"),
+                item.get("config_labels"),
             )
             timeout: int | None = 900
             if cls_name in ("AnomalyTask", "CommissionDailyTask"):
@@ -355,6 +429,13 @@ class CatalogService:
                 timeout = 600
             elif cls_name == "FountainTask":
                 timeout = 1400
+            elif tool_id == "ok-spa":
+                timeout = {
+                    "AutoDailyTask": 1800,
+                    "AutoEstateTask": 600,
+                    "AutoCoffeeTask": 1800,
+                    "AutoCardGameTask": 3600,
+                }.get(cls_name, 1800)
 
             nodes.append(
                 {
@@ -394,7 +475,11 @@ class CatalogService:
             current_ver = (
                 _read_nte_version()
                 if tool_id == "ok-nte"
-                else (_read_ap_version() if tool_id == "ok-ap" else "1.0")
+                else (
+                    _read_ap_version()
+                    if tool_id == "ok-ap"
+                    else (_read_sp_version() if tool_id == "ok-spa" else "1.0")
+                )
             )
             cache_file = CATALOG_CACHE_DIR / f"{tool_id}.json"
 
@@ -404,7 +489,12 @@ class CatalogService:
             elif not force and cache_file.is_file():
                 try:
                     cached = json.loads(cache_file.read_text(encoding="utf-8"))
-                    schema_matches = tool_id != "ok-ap" or cached.get("schema") == AP_CATALOG_SCHEMA
+                    if tool_id == "ok-ap":
+                        schema_matches = cached.get("schema") == AP_CATALOG_SCHEMA
+                    elif tool_id == "ok-spa":
+                        schema_matches = cached.get("schema") == SP_CATALOG_SCHEMA
+                    else:
+                        schema_matches = True
                     if schema_matches and cached.get("version") == current_ver and cached.get("tasks"):
                         raw = cached
                 except Exception:
@@ -438,6 +528,13 @@ class CatalogService:
                 "short_name": "蓝原",
                 "color": "#0ea5e9",
                 **self._load_tool("ok-ap", force=force),
+            },
+            {
+                "id": "ok-spa",
+                "name": "白银之城 (OK-SPA)",
+                "short_name": "白银",
+                "color": "#f59e0b",
+                **self._load_tool("ok-spa", force=force),
             },
             {
                 "id": "builtin",

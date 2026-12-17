@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "name": "白银之城每日流程",
+  "description": "启动/登录白银之城，执行一键日常（含城市地产与免费奖励）、咖啡工坊和红藤卡牌，最后关闭游戏。默认会实际领取奖励，可在节点配置中把 Read Only (No Claim) 改回 true。",
+  "steps": [
+    {"task": "sp.start", "on_error": "stop"},
+    {"task": "sp.daily"},
+    {"task": "sp.coffee"},
+    {"task": "sp.cardgame"}
+  ],
+  "finally": [
+    {"task": "sp.close"}
+  ]
+}
