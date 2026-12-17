@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -60,9 +60,8 @@ export const FlowsPage: React.FC<Props> = ({
   onRunStarted,
   onToast,
 }) => {
-  const [selectedId, setSelectedId] = useState<string>('')
-  const [draft, setDraft] = useState<FlowDoc | null>(null)
-  const [dirty, setDirty] = useState(false)
+  const [selectedId, setSelectedId] = useState(initialFlowId)
+  const [editedFlow, setEditedFlow] = useState<FlowDoc | null>(null)
   const [saving, setSaving] = useState(false)
 
   const [libraryPhase, setLibraryPhase] = useState<'steps' | 'finally' | null>(null)
@@ -77,43 +76,49 @@ export const FlowsPage: React.FC<Props> = ({
     return m
   }, [catalog])
 
-  useEffect(() => {
-    if (initialFlowId && flows.some((f) => f.id === initialFlowId)) {
-      setSelectedId(initialFlowId)
-    } else if (!selectedId && flows.length) {
-      setSelectedId(flows[0].id)
-    }
-  }, [flows, initialFlowId])
+  const selectedFlow = flows.find((flow) => flow.id === selectedId) ?? flows[0] ?? null
+  const draft = editedFlow ?? selectedFlow
+  const isNew = draft?.id === ''
+  const canSave = !!draft?.name.trim() && (draft.steps.length > 0 || draft.finally.length > 0)
 
-  useEffect(() => {
-    const found = flows.find((f) => f.id === selectedId)
-    if (found) {
-      setDraft(JSON.parse(JSON.stringify(found)))
-      setDirty(false)
-      setEditingRef(null)
-    }
-  }, [selectedId, flows])
+  const selectFlow = (id: string | null) => {
+    setSelectedId(id)
+    setEditedFlow(null)
+    setLibraryPhase(null)
+    setEditingRef(null)
+  }
+
+  const handleCreateBlank = () => {
+    setEditedFlow({ id: '', name: '', description: '', steps: [], finally: [] })
+    setLibraryPhase(null)
+    setEditingRef(null)
+  }
 
   const patchDraft = (updater: (prev: FlowDoc) => FlowDoc) => {
-    setDraft((prev) => {
-      if (!prev) return prev
-      const next = updater(prev)
-      setDirty(true)
-      return next
+    setEditedFlow((prev) => {
+      const current = prev ?? selectedFlow
+      return current ? updater(current) : null
     })
   }
 
   const handleSave = async () => {
-    if (!draft) return
+    if (!draft || !canSave) return null
     setSaving(true)
     try {
-      const saved = await api.updateFlow(draft.id, draft)
-      setDraft(saved)
-      setDirty(false)
+      const payload = {
+        name: draft.name,
+        description: draft.description,
+        steps: draft.steps,
+        finally: draft.finally,
+      }
+      const saved = isNew ? await api.createFlow(payload) : await api.updateFlow(draft.id, payload)
       await onFlowsChanged()
+      selectFlow(saved.id)
       onToast(`已保存「${saved.name}」`)
+      return saved
     } catch (err: any) {
       onToast(err.message || '保存失败', true)
+      return null
     } finally {
       setSaving(false)
     }
@@ -145,7 +150,7 @@ export const FlowsPage: React.FC<Props> = ({
         ],
       })
       await onFlowsChanged()
-      setSelectedId(created.id)
+      selectFlow(created.id)
       onToast('已创建「双游连肝」模板 Flow')
     } catch (err: any) {
       onToast(err.message || '创建失败', true)
@@ -162,7 +167,7 @@ export const FlowsPage: React.FC<Props> = ({
         finally: draft.finally,
       })
       await onFlowsChanged()
-      setSelectedId(created.id)
+      selectFlow(created.id)
       onToast('已复制新 Flow')
     } catch (err: any) {
       onToast(err.message || '复制失败', true)
@@ -170,13 +175,12 @@ export const FlowsPage: React.FC<Props> = ({
   }
 
   const handleDelete = async () => {
-    if (!draft) return
+    if (!draft?.id) return
     if (!window.confirm(`确定删除 Flow「${draft.name}」吗？`)) return
     try {
       await api.deleteFlow(draft.id)
-      setSelectedId('')
-      setDraft(null)
       await onFlowsChanged()
+      selectFlow(null)
       onToast('已删除 Flow')
     } catch (err: any) {
       onToast(err.message || '删除失败', true)
@@ -224,8 +228,8 @@ export const FlowsPage: React.FC<Props> = ({
   }
 
   const handleRunCurrent = async () => {
-    if (!draft) return
-    if (dirty) await handleSave()
+    if (!draft?.id) return
+    if (editedFlow && !(await handleSave())) return
     try {
       await api.startRun({ flow_id: draft.id })
       onToast(`已启动「${draft.name}」`)
@@ -419,15 +423,31 @@ export const FlowsPage: React.FC<Props> = ({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Flow selector strip (horizontal scroll on mobile) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+    <fieldset disabled={saving} className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={handleCreateBlank}
+          className="flex items-center gap-1 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          新建配置
+        </button>
+        <button
+          onClick={handleCreateDualTemplate}
+          className="flex items-center gap-1 rounded-xl border border-dashed border-indigo-500/50 bg-indigo-950/20 px-3 py-2 text-xs font-medium text-indigo-300 hover:bg-indigo-950/40"
+        >
+          <Layers className="h-3.5 w-3.5" />
+          双游连肝模板
+        </button>
+      </div>
+
+      <div className="flex items-center gap-2 overflow-x-auto">
         {flows.map((f) => (
           <button
             key={f.id}
-            onClick={() => setSelectedId(f.id)}
+            onClick={() => selectFlow(f.id)}
             className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors ${
-              selectedId === f.id
+              draft?.id === f.id
                 ? 'border-indigo-400 bg-indigo-500/20 text-white'
                 : 'border-slate-800 bg-surface-900 text-slate-400 hover:text-slate-200'
             }`}
@@ -435,13 +455,6 @@ export const FlowsPage: React.FC<Props> = ({
             {f.name}
           </button>
         ))}
-        <button
-          onClick={handleCreateDualTemplate}
-          className="flex shrink-0 items-center gap-1 rounded-xl border border-dashed border-indigo-500/50 bg-indigo-950/20 px-3 py-2 text-xs font-medium text-indigo-300 hover:bg-indigo-950/40"
-        >
-          <Layers className="h-3.5 w-3.5" />
-          + 双游连肝模板
-        </button>
       </div>
 
       {draft ? (
@@ -452,7 +465,8 @@ export const FlowsPage: React.FC<Props> = ({
               <input
                 value={draft.name}
                 onChange={(e) => patchDraft((p) => ({ ...p, name: e.target.value }))}
-                placeholder="Flow 名称"
+                aria-label="配置名称"
+                placeholder="配置名称"
                 className="rounded-xl border border-slate-700 bg-surface-950 px-3 py-2 text-sm font-semibold text-white focus:border-indigo-500 focus:outline-none"
               />
               <input
@@ -465,36 +479,50 @@ export const FlowsPage: React.FC<Props> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               <button
-                disabled={saving || !dirty}
+                disabled={!editedFlow || !canSave}
                 onClick={handleSave}
                 className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
               >
                 <Save className="h-3.5 w-3.5" />
-                {saving ? '保存中...' : dirty ? '保存修改' : '已保存'}
+                {saving ? '保存中...' : isNew ? '保存配置' : editedFlow ? '保存修改' : '已保存'}
               </button>
-              <button
-                disabled={!!activeRunId}
-                onClick={handleRunCurrent}
-                className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                运行此 Flow
-              </button>
-              <button
-                onClick={handleDuplicate}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-surface-950 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                复制
-              </button>
-              <button
-                onClick={handleDelete}
-                className="ml-auto flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs text-rose-300 hover:bg-rose-900/40"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                删除
-              </button>
+              {isNew ? (
+                <button
+                  onClick={() => selectFlow(selectedId)}
+                  className="rounded-xl border border-slate-700 bg-surface-950 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                >
+                  取消新建
+                </button>
+              ) : (
+                <>
+                  <button
+                    disabled={!!activeRunId || !canSave}
+                    onClick={handleRunCurrent}
+                    className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    运行此 Flow
+                  </button>
+                  <button
+                    onClick={handleDuplicate}
+                    className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-surface-950 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    复制
+                  </button>
+                  <button
+                    onClick={handleDelete}
+                    className="ml-auto flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs text-rose-300 hover:bg-rose-900/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除
+                  </button>
+                </>
+              )}
             </div>
+            {isNew && !canSave && (
+              <p className="text-xs text-slate-400">填写配置名称并添加至少一个节点后保存。</p>
+            )}
           </div>
 
           {renderPhaseList('steps', '主流程节点 (Steps)', '按从上到下顺序依次执行，点击任意节点编辑配置')}
@@ -530,6 +558,6 @@ export const FlowsPage: React.FC<Props> = ({
         onRunSingle={handleRunSingle}
         onToast={onToast}
       />
-    </div>
+    </fieldset>
   )
 }

@@ -56,11 +56,11 @@ export const TwinPage: React.FC<Props> = ({ twin, onRefreshTwin, onToast }) => {
   const trackpadRef = useRef<{ lastX: number; lastY: number; moved: boolean } | null>(null)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const streamWsRef = useRef<WebSocket | null>(null)
   const inputWsRef = useRef<WebSocket | null>(null)
   const frameCountRef = useRef(0)
 
   const isActive = twin?.state === 'active'
+  const sessionId = twin?.session_id
 
   // FPS counter
   useEffect(() => {
@@ -73,70 +73,70 @@ export const TwinPage: React.FC<Props> = ({ twin, onRefreshTwin, onToast }) => {
 
   // Stream WebSocket lifecycle
   useEffect(() => {
-    if (!isActive || !previewOn) {
-      streamWsRef.current?.close()
-      streamWsRef.current = null
-      setStreamConnected(false)
-      return
-    }
+    setStreamConnected(false)
+    if (!isActive || !previewOn) return
 
-    let closed = false
-    const ws = new WebSocket(wsUrl(`/ws/twin/stream?quality=${quality}`))
-    ws.binaryType = 'arraybuffer'
-    streamWsRef.current = ws
+    let disposed = false
+    let socket: WebSocket | null = null
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
 
-    ws.onopen = () => {
-      if (!closed) setStreamConnected(true)
-    }
-    ws.onclose = () => {
-      if (!closed) setStreamConnected(false)
-    }
-    ws.onmessage = async (event) => {
-      if (!(event.data instanceof ArrayBuffer) || event.data.byteLength <= 8) return
-      const view = new DataView(event.data)
-      const origW = view.getUint16(0, false)
-      const origH = view.getUint16(2, false)
-      if (origW && origH) setResolution(`${origW}×${origH}`)
+    const connect = () => {
+      const ws = new WebSocket(wsUrl(`/ws/twin/stream?quality=${quality}`))
+      ws.binaryType = 'arraybuffer'
+      socket = ws
 
-      const blob = new Blob([event.data.slice(8)], { type: 'image/jpeg' })
-      try {
-        const bitmap = await createImageBitmap(blob)
+      const drawFrame = (image: ImageBitmap | HTMLImageElement) => {
         const canvas = canvasRef.current
-        if (canvas) {
-          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-            canvas.width = bitmap.width
-            canvas.height = bitmap.height
-          }
-          const ctx = canvas.getContext('2d')
-          ctx?.drawImage(bitmap, 0, 0)
+        if (disposed || ws.readyState !== WebSocket.OPEN || !canvas) return
+        if (canvas.width !== image.width || canvas.height !== image.height) {
+          canvas.width = image.width
+          canvas.height = image.height
         }
-        bitmap.close()
+        canvas.getContext('2d')?.drawImage(image, 0, 0)
         frameCountRef.current += 1
-      } catch {
-        // Fallback for older mobile Safari without createImageBitmap
-        const url = URL.createObjectURL(blob)
-        const img = new Image()
-        img.onload = () => {
-          const canvas = canvasRef.current
-          if (canvas) {
-            if (canvas.width !== img.width || canvas.height !== img.height) {
-              canvas.width = img.width
-              canvas.height = img.height
-            }
-            canvas.getContext('2d')?.drawImage(img, 0, 0)
+      }
+
+      ws.onopen = () => {
+        if (!disposed) setStreamConnected(true)
+      }
+      ws.onclose = () => {
+        if (disposed) return
+        setStreamConnected(false)
+        retryTimer = setTimeout(connect, 2500)
+      }
+      ws.onmessage = async (event) => {
+        if (disposed || !(event.data instanceof ArrayBuffer) || event.data.byteLength <= 8) return
+        const view = new DataView(event.data)
+        const origW = view.getUint16(0, false)
+        const origH = view.getUint16(2, false)
+        if (origW && origH) setResolution(`${origW}×${origH}`)
+
+        const blob = new Blob([event.data.slice(8)], { type: 'image/jpeg' })
+        try {
+          const bitmap = await createImageBitmap(blob)
+          drawFrame(bitmap)
+          bitmap.close()
+        } catch {
+          if (disposed || ws.readyState !== WebSocket.OPEN) return
+          const url = URL.createObjectURL(blob)
+          const img = new Image()
+          img.onload = () => {
+            URL.revokeObjectURL(url)
+            drawFrame(img)
           }
-          URL.revokeObjectURL(url)
-          frameCountRef.current += 1
+          img.onerror = () => URL.revokeObjectURL(url)
+          img.src = url
         }
-        img.src = url
       }
     }
 
+    connect()
     return () => {
-      closed = true
-      ws.close()
+      disposed = true
+      clearTimeout(retryTimer)
+      socket?.close()
     }
-  }, [isActive, previewOn, quality])
+  }, [isActive, sessionId, previewOn, quality])
 
   // Input WebSocket lifecycle
   useEffect(() => {

@@ -12,6 +12,12 @@ type NavTab = 'dashboard' | 'flows' | 'twin' | 'tools'
 export default function App() {
   const [tab, setTab] = useState<NavTab>('dashboard')
   const [focusFlowId, setFocusFlowId] = useState<string | null>(null)
+  const [twinPageOpened, setTwinPageOpened] = useState(false)
+
+  const navigate = (nextTab: NavTab) => {
+    setTab(nextTab)
+    if (nextTab === 'twin') setTwinPageOpened(true)
+  }
 
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null)
   const [flows, setFlows] = useState<FlowDoc[]>([])
@@ -148,7 +154,7 @@ export default function App() {
           {navItems.map((item) => (
             <button
               key={item.id}
-              onClick={() => setTab(item.id)}
+              onClick={() => navigate(item.id)}
               className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
                 tab === item.id
                   ? 'bg-indigo-600 text-white shadow'
@@ -238,9 +244,9 @@ export default function App() {
               onRefresh={refreshRuns}
               onGoFlows={(fid) => {
                 setFocusFlowId(fid)
-                setTab('flows')
+                navigate('flows')
               }}
-              onGoTwin={() => setTab('twin')}
+              onGoTwin={() => navigate('twin')}
               onToast={showToast}
             />
           )}
@@ -254,13 +260,15 @@ export default function App() {
               onRunStarted={() => {
                 setLiveLogs([])
                 refreshRuns()
-                setTab('dashboard')
+                navigate('dashboard')
               }}
               onToast={showToast}
             />
           )}
-          {tab === 'twin' && (
-            <TwinPage twin={twin} onRefreshTwin={refreshTwin} onToast={showToast} />
+          {twinPageOpened && (
+            <div hidden={tab !== 'twin'}>
+              <TwinPage twin={twin} onRefreshTwin={refreshTwin} onToast={showToast} />
+            </div>
           )}
           {tab === 'tools' && (
             <ToolsPage
@@ -281,7 +289,7 @@ export default function App() {
           return (
             <button
               key={item.id}
-              onClick={() => setTab(item.id)}
+              onClick={() => navigate(item.id)}
               className={`relative flex flex-col items-center gap-1 rounded-xl py-1 text-[11px] font-medium transition-colors ${
                 active ? 'text-indigo-400' : 'text-slate-400'
               }`}
